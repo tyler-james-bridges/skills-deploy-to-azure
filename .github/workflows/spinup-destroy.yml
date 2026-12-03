@@ -1,0 +1,96 @@
+name: Configure Azure environment
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions: {}
+
+env:
+  AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+  AZURE_PLAN_NAME: ${{ vars.AZURE_PLAN_NAME }}
+  AZURE_WEBAPP_NAME: ${{ vars.AZURE_WEBAPP_NAME }}
+  AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+
+jobs:
+  setup-up-azure-resources:
+    if: >-
+      vars.AZURE_DEPLOY_ENABLED == 'true' &&
+      github.event.label.name == 'spin up environment' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'azure-configuration' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.state == 'open'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: azure-lab
+      cancel-in-progress: false
+    environment: azure-lab
+    permissions:
+      id-token: write
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Validate lab resource group
+        run: |
+          repository=$(az group show --name "$AZURE_RESOURCE_GROUP" --query tags.repository --output tsv)
+          test "$repository" = "$GITHUB_REPOSITORY"
+      - name: Create free Linux App Service plan
+        run: |
+          az appservice plan create \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_PLAN_NAME" \
+            --location "$AZURE_LOCATION" \
+            --is-linux --sku F1 --output none
+      - name: Create web app
+        run: |
+          az webapp create \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --plan "$AZURE_PLAN_NAME" \
+            --name "$AZURE_WEBAPP_NAME" \
+            --container-image-name nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3 \
+            --output none
+          az webapp update \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "$AZURE_WEBAPP_NAME" \
+            --https-only true --output none
+      - name: Verify free tier
+        run: |
+          sku=$(az appservice plan show --resource-group "$AZURE_RESOURCE_GROUP" --name "$AZURE_PLAN_NAME" --query sku.name --output tsv)
+          test "$sku" = F1
+          printf 'Created F1 plan `%s` and app `%s`.\n' "$AZURE_PLAN_NAME" "$AZURE_WEBAPP_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+  destroy-azure-resources:
+    if: >-
+      vars.AZURE_DEPLOY_ENABLED == 'true' &&
+      github.event.label.name == 'destroy environment' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'production-deployment-workflow' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: azure-lab
+      cancel-in-progress: false
+    environment: azure-lab
+    permissions:
+      id-token: write
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Validate lab resource group
+        run: |
+          repository=$(az group show --name "$AZURE_RESOURCE_GROUP" --query tags.repository --output tsv)
+          test "$repository" = "$GITHUB_REPOSITORY"
+      - name: Destroy Azure environment
+        run: |
+          az group delete --name "$AZURE_RESOURCE_GROUP" --yes
+          printf 'Azure completed deletion of resource group `%s`.\n' "$AZURE_RESOURCE_GROUP" >> "$GITHUB_STEP_SUMMARY"
