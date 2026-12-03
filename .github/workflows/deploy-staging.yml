@@ -1,0 +1,19 @@
+name: Stage the app
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: >-
+      github.event.label.name == 'stage' &&
+      contains(github.event.pull_request.labels.*.name, 'stage') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo 'The stage label selected this job.'
